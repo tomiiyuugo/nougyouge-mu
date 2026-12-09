@@ -1,0 +1,610 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ハッピーファーム - 農業シミュレーション</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: M PLUS Rounded 1c -->
+    <link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@400;700;800&display=swap" rel="stylesheet">
+    <!-- Font Awesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        body {
+            font-family: 'M PLUS Rounded 1c', sans-serif;
+            background: linear-gradient(135deg, #a8e063 0%, #56ab2f 100%);
+            min-height: 100vh;
+            user-select: none;
+        }
+
+        /* 畑のタイルのデザインとアニメーション */
+        .farm-plot {
+            background-color: #8d6e63;
+            background-image: radial-gradient(#795548 15%, transparent 16%),
+                              radial-gradient(#795548 15%, transparent 16%);
+            background-size: 20px 20px;
+            background-position: 0 0, 10px 10px;
+            border: 4px solid #5d4037;
+            transition: all 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            box-shadow: inset 0 4px 6px rgba(0,0,0,0.3), 0 4px 6px rgba(0,0,0,0.1);
+        }
+
+        .farm-plot:hover {
+            transform: translateY(-4px) scale(1.02);
+            border-color: #ffca28;
+            box-shadow: inset 0 4px 6px rgba(0,0,0,0.3), 0 8px 15px rgba(0,0,0,0.2);
+        }
+
+        .farm-plot:active {
+            transform: translateY(0) scale(0.98);
+        }
+
+        /* 収穫可能時のキラキラアニメーション */
+        @keyframes readyBounce {
+            0%, 100% { transform: scale(1); }
+            50% { transform: scale(1.12); }
+        }
+        .crop-ready {
+            animation: readyBounce 1.5s infinite ease-in-out;
+            filter: drop-shadow(0 0 8px rgba(255, 235, 59, 0.8));
+        }
+
+        /* ボタンの立体感 */
+        .game-btn {
+            transition: all 0.1s ease;
+            box-shadow: 0 4px 0 rgba(0,0,0,0.2);
+        }
+        .game-btn:active {
+            transform: translateY(4px);
+            box-shadow: 0 0 0 rgba(0,0,0,0.2);
+        }
+
+        /* 種選択時のアクティブ状態 */
+        .seed-selected {
+            ring: 4px;
+            border-color: #f59e0b;
+            background-color: #fef3c7;
+            transform: scale(1.05);
+        }
+    </style>
+</head>
+<body class="text-gray-800 flex flex-col items-center justify-between p-2 sm:p-4">
+
+    <!-- カスタム通知トースト（alertの代わり） -->
+    <div id="toast-container" class="fixed top-4 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+    <!-- ローディング画面 -->
+    <div id="loading-screen" class="fixed inset-0 bg-green-800 bg-opacity-90 z-50 flex flex-col items-center justify-center text-white">
+        <div class="text-6xl mb-4 animate-bounce">🚜</div>
+        <h2 class="text-2xl font-bold mb-2">農場を準備中...</h2>
+        <p class="text-green-200 text-sm">データを読み込んでいます</p>
+    </div>
+
+    <!-- ログイン画面 -->
+    <div id="login-screen" class="hidden fixed inset-0 bg-black bg-opacity-50 backdrop-blur-sm z-40 flex items-center justify-center p-4">
+        <div class="bg-white rounded-3xl p-8 max-w-md w-full text-center shadow-2xl border-4 border-green-500">
+            <div class="text-6xl mb-4">🌻</div>
+            <h1 class="text-3xl font-extrabold text-green-700 mb-2">ハッピーファーム</h1>
+            <p class="text-gray-600 mb-6">作物を育てて収穫し、あなただけの素敵な農場を作ろう！データはクラウドに自動保存されます。</p>
+            
+            <button id="google-login-btn" class="game-btn w-full bg-white hover:bg-gray-50 text-gray-700 font-bold py-3 px-6 rounded-2xl border-2 border-gray-300 flex items-center justify-center gap-3 text-lg">
+                <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" alt="Google" class="w-6 h-6">
+                <span>Googleでログインして始める</span>
+            </button>
+
+            <div class="mt-6 pt-4 border-t border-gray-200">
+                <p class="text-xs text-gray-400">※GitHub Pagesで公開する場合、Firebaseコンソールの「Authentication > 設定 > 承認済みドメイン」にあなたのGitHub Pagesのドメイン（例: username.github.io）を追加してください。</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- メインゲーム画面 -->
+    <div id="game-container" class="hidden w-full max-w-4xl flex flex-col gap-4">
+        
+        <!-- ヘッダー（ステータスバー） -->
+        <header class="bg-white bg-opacity-95 rounded-3xl p-4 shadow-lg border-2 border-green-600 flex flex-wrap items-center justify-between gap-4">
+            <div class="flex items-center gap-3">
+                <img id="user-avatar" src="https://placehold.co/48x48/4ade80/ffffff?text=Farm" alt="Avatar" class="w-12 h-12 rounded-full border-2 border-green-500 object-cover">
+                <div>
+                    <div class="flex items-center gap-2">
+                        <span id="user-name" class="font-bold text-lg text-gray-800">ファーマー</span>
+                        <span class="bg-green-100 text-green-800 text-xs font-extrabold px-2.5 py-0.5 rounded-full border border-green-300">
+                            Lv.<span id="user-level">1</span>
+                        </span>
+                    </div>
+                    <!-- 経験値バー -->
+                    <div class="w-32 sm:w-40 bg-gray-200 rounded-full h-2.5 mt-1 overflow-hidden">
+                        <div id="exp-bar" class="bg-green-500 h-2.5 rounded-full transition-all duration-300" style="width: 0%"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 所持金と保存ステータス -->
+            <div class="flex items-center gap-4">
+                <div class="bg-amber-100 border-2 border-amber-400 rounded-2xl px-4 py-2 flex items-center gap-2 shadow-inner">
+                    <span class="text-2xl">🪙</span>
+                    <span id="user-coins" class="font-extrabold text-xl text-amber-800">100</span>
+                </div>
+                <button id="logout-btn" title="ログアウト" class="game-btn bg-red-500 hover:bg-red-600 text-white p-3 rounded-2xl">
+                    <i class="fas fa-sign-out-alt"></i>
+                </button>
+            </div>
+        </header>
+
+        <!-- メインコンテンツエリア -->
+        <main class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            
+            <!-- 左側：畑エリア (3x3グリッド) -->
+            <section class="lg:col-span-2 bg-amber-50 bg-opacity-90 rounded-3xl p-4 sm:p-6 shadow-xl border-4 border-amber-700 flex flex-col items-center">
+                <div class="w-full flex justify-between items-center mb-4">
+                    <h2 class="text-xl font-extrabold text-amber-900 flex items-center gap-2">
+                        <span>🌱</span> あなたの畑
+                    </h2>
+                    <span id="save-status" class="text-xs font-bold text-green-700 bg-green-100 px-3 py-1 rounded-full">
+                        <i class="fas fa-cloud-upload-alt mr-1"></i>同期済み
+                    </span>
+                </div>
+
+                <!-- 畑のグリッド -->
+                <div id="farm-grid" class="grid grid-cols-3 gap-3 sm:gap-4 w-full max-w-md aspect-square">
+                    <!-- JavaScriptで9つの区画を生成 -->
+                </div>
+
+                <p class="text-xs sm:text-sm text-amber-800 mt-4 text-center font-bold bg-amber-200 bg-opacity-60 px-4 py-2 rounded-xl">
+                    💡 空の畑をタップして種をまき、育ったらタップして収穫しよう！
+                </p>
+            </section>
+
+            <!-- 右側：種ショップ ＆ ツール -->
+            <section class="bg-white bg-opacity-95 rounded-3xl p-4 sm:p-6 shadow-xl border-4 border-green-600 flex flex-col justify-between">
+                <div>
+                    <h2 class="text-xl font-extrabold text-green-800 mb-3 flex items-center gap-2">
+                        <span>🏪</span> 種ショップ & 道具
+                    </h2>
+                    <p class="text-xs text-gray-500 mb-3">畑にまく種を選んでください</p>
+
+                    <!-- 種リスト -->
+                    <div id="seed-list" class="flex flex-col gap-2.5 max-h-96 overflow-y-auto pr-1">
+                        <!-- JavaScriptで生成 -->
+                    </div>
+                </div>
+
+                <!-- 便利機能（肥料など） -->
+                <div class="mt-4 pt-4 border-t-2 border-gray-100">
+                    <button id="tool-water" class="seed-item w-full text-left p-3 rounded-2xl border-2 border-blue-200 bg-blue-50 hover:bg-blue-100 transition flex items-center justify-between" data-tool="water">
+                        <div class="flex items-center gap-3">
+                            <span class="text-3xl">💧</span>
+                            <div>
+                                <div class="font-bold text-blue-900">魔法のジョウロ</div>
+                                <div class="text-xs text-blue-700">成長時間を5秒短縮！</div>
+                            </div>
+                        </div>
+                        <span class="font-extrabold text-blue-800 bg-white px-2.5 py-1 rounded-xl border border-blue-200 text-sm">
+                            🪙 15
+                        </span>
+                    </button>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <!-- Firebase SDK & ゲームロジック -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, getDoc, setDoc, updateDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // ユーザー提供のFirebase設定
+        const firebaseConfig = {
+            apiKey: "AIzaSyBBhl0rjeLJM2q9xr59zf_hchLWr3iy1Qg",
+            authDomain: "situ-3447c.firebaseapp.com",
+            projectId: "situ-3447c",
+            storageBucket: "situ-3447c.firebasestorage.app",
+            messagingSenderId: "412232448875",
+            appId: "1:412232448875:web:5fe8dac37571110ec1aa2e",
+            measurementId: "G-F8L9RFD6X0"
+        };
+
+        // Firebase初期化
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+        const provider = new GoogleAuthProvider();
+
+        // アプリID（Firestoreパスルール準拠用）
+        const appId = "happy-farm-app";
+
+        // 作物のマスターデータ
+        const CROPS = {
+            turnip: { id: 'turnip', name: 'カブ', emoji: '🥬', seedEmoji: '🌱', cost: 10, sellPrice: 25, growTime: 10, exp: 5, unlockLv: 1 },
+            carrot: { id: 'carrot', name: 'ニンジン', emoji: '🥕', seedEmoji: '🌿', cost: 25, sellPrice: 60, growTime: 20, exp: 12, unlockLv: 1 },
+            corn: { id: 'corn', name: 'トウモロコシ', emoji: '🌽', seedEmoji: '🌾', cost: 50, sellPrice: 120, growTime: 35, exp: 25, unlockLv: 2 },
+            tomato: { id: 'tomato', name: 'トマト', emoji: '🍅', seedEmoji: '🌿', cost: 100, sellPrice: 240, growTime: 50, exp: 45, unlockLv: 3 },
+            strawberry: { id: 'strawberry', name: 'イチゴ', emoji: '🍓', seedEmoji: '🍀', cost: 200, sellPrice: 500, growTime: 80, exp: 90, unlockLv: 4 },
+            watermelon: { id: 'watermelon', name: 'スイカ', emoji: '🍉', seedEmoji: '🌱', cost: 400, sellPrice: 1050, growTime: 120, exp: 180, unlockLv: 5 }
+        };
+
+        // ゲームの状態管理
+        let currentUser = null;
+        let gameState = {
+            coins: 100,
+            level: 1,
+            exp: 0,
+            // 9つの畑区画 (null = 空き地, { cropId, plantedAt })
+            plots: Array(9).fill(null)
+        };
+        let selectedAction = { type: 'seed', id: 'turnip' }; // 'seed' or 'tool'
+        let gameLoopInterval = null;
+        let isSaving = false;
+
+        // DOM要素の取得
+        const loadingScreen = document.getElementById('loading-screen');
+        const loginScreen = document.getElementById('login-screen');
+        const gameContainer = document.getElementById('game-container');
+        const farmGrid = document.getElementById('farm-grid');
+        const seedList = document.getElementById('seed-list');
+        const saveStatus = document.getElementById('save-status');
+
+        // トースト通知を表示する関数（alertの代わり）
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            
+            const colors = {
+                info: 'bg-blue-600 text-white',
+                success: 'bg-green-600 text-white',
+                warning: 'bg-amber-500 text-white',
+                error: 'bg-red-600 text-white'
+            };
+
+            toast.className = `${colors[type]} px-4 py-3 rounded-2xl shadow-lg font-bold text-sm flex items-center gap-2 transform transition-all duration-300 translate-x-full opacity-0`;
+            toast.innerHTML = `<span>${message}</span>`;
+            container.appendChild(toast);
+
+            // アニメーションイン
+            requestAnimationFrame(() => {
+                toast.classList.remove('translate-x-full', 'opacity-0');
+            });
+
+            // 3秒後に消去
+            setTimeout(() => {
+                toast.classList.add('translate-x-full', 'opacity-0');
+                setTimeout(() => toast.remove(), 300);
+            }, 3000);
+        }
+
+        // Googleログイン処理
+        document.getElementById('google-login-btn').addEventListener('click', async () => {
+            try {
+                await signInWithPopup(auth, provider);
+            } catch (error) {
+                console.error("Login Error:", error);
+                showToast(`ログインに失敗しました: ${error.message}`, 'error');
+            }
+        });
+
+        // ログアウト処理
+        document.getElementById('logout-btn').addEventListener('click', async () => {
+            try {
+                await signOut(auth);
+                showToast('ログアウトしました', 'info');
+            } catch (error) {
+                console.error("Logout Error:", error);
+            }
+        });
+
+        // 認証状態の監視
+        onAuthStateChanged(auth, async (user) => {
+            if (user) {
+                currentUser = user;
+                // ユーザー情報のUI反映
+                document.getElementById('user-name').textContent = user.displayName || 'ファーマー';
+                if (user.photoURL) {
+                    document.getElementById('user-avatar').src = user.photoURL;
+                }
+
+                // Firestoreからデータ読み込み
+                await loadGameData(user.uid);
+                
+                loadingScreen.classList.add('hidden');
+                loginScreen.classList.add('hidden');
+                gameContainer.classList.remove('hidden');
+                
+                initGameUI();
+                startGameLoop();
+            } else {
+                currentUser = null;
+                if (gameLoopInterval) clearInterval(gameLoopInterval);
+                loadingScreen.classList.add('hidden');
+                gameContainer.classList.add('hidden');
+                loginScreen.classList.remove('hidden');
+            }
+        });
+
+        // Firestoreのドキュメント参照を取得（必須ルールに準拠したパス構造）
+        function getUserDocRef(uid) {
+            return doc(db, 'artifacts', appId, 'users', uid, 'gameData', 'state');
+        }
+
+        // Firestoreからセーブデータを読み込み
+        async function loadGameData(uid) {
+            try {
+                const docRef = getUserDocRef(uid);
+                const docSnap = await getDoc(docRef);
+
+                if (docSnap.exists()) {
+                    const data = docSnap.data();
+                    gameState.coins = data.coins ?? 100;
+                    gameState.level = data.level ?? 1;
+                    gameState.exp = data.exp ?? 0;
+                    // Firestoreでは配列内のnullやオブジェクトを安全に扱うためJSON文字列から復元
+                    gameState.plots = data.plotsJson ? JSON.parse(data.plotsJson) : Array(9).fill(null);
+                    showToast('おかえりなさい！農場データを読み込みました', 'success');
+                } else {
+                    // 新規ユーザーの場合は初期データを保存
+                    await saveGameData();
+                    showToast('新しい農場へようこそ！', 'success');
+                }
+            } catch (error) {
+                console.error("Load Data Error:", error);
+                showToast('データの読み込みに失敗しました。', 'error');
+            }
+        }
+
+        // Firestoreへセーブデータを保存
+        async function saveGameData() {
+            if (!currentUser) return;
+            
+            saveStatus.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i>保存中...';
+            saveStatus.className = 'text-xs font-bold text-amber-700 bg-amber-100 px-3 py-1 rounded-full';
+
+            try {
+                const docRef = getUserDocRef(currentUser.uid);
+                await setDoc(docRef, {
+                    coins: gameState.coins,
+                    level: gameState.level,
+                    exp: gameState.exp,
+                    plotsJson: JSON.stringify(gameState.plots),
+                    updatedAt: Date.now()
+                });
+
+                saveStatus.innerHTML = '<i class="fas fa-check-circle mr-1"></i>同期済み';
+                saveStatus.className = 'text-xs font-bold text-green-700 bg-green-100 px-3 py-1 rounded-full';
+            } catch (error) {
+                console.error("Save Data Error:", error);
+                saveStatus.innerHTML = '<i class="fas fa-exclamation-triangle mr-1"></i>保存エラー';
+                saveStatus.className = 'text-xs font-bold text-red-700 bg-red-100 px-3 py-1 rounded-full';
+            }
+        }
+
+        // 次のレベルに必要な経験値を計算
+        function getNextLevelExp(level) {
+            return level * 50;
+        }
+
+        // UI全体の初期化
+        function initGameUI() {
+            updateHeaderUI();
+            renderSeedShop();
+            renderFarmGrid();
+        }
+
+        // ヘッダー（コイン・レベル・経験値）の更新
+        function updateHeaderUI() {
+            document.getElementById('user-coins').textContent = gameState.coins.toLocaleString();
+            document.getElementById('user-level').textContent = gameState.level;
+            
+            const nextExp = getNextLevelExp(gameState.level);
+            const percentage = Math.min(100, Math.floor((gameState.exp / nextExp) * 100));
+            document.getElementById('exp-bar').style.width = `${percentage}%`;
+        }
+
+        // 種ショップの描画
+        function renderSeedShop() {
+            seedList.innerHTML = '';
+            Object.values(CROPS).forEach(crop => {
+                const isUnlocked = gameState.level >= crop.unlockLv;
+                const isSelected = selectedAction.type === 'seed' && selectedAction.id === crop.id;
+
+                const btn = document.createElement('button');
+                btn.className = `seed-item w-full text-left p-3 rounded-2xl border-2 transition flex items-center justify-between ${
+                    !isUnlocked ? 'bg-gray-100 border-gray-200 opacity-60 cursor-not-allowed' :
+                    isSelected ? 'seed-selected border-amber-500 bg-amber-50' : 'bg-white border-green-200 hover:bg-green-50'
+                }`;
+
+                if (isUnlocked) {
+                    btn.onclick = () => selectAction('seed', crop.id);
+                } else {
+                    btn.onclick = () => showToast(`Lv.${crop.unlockLv}で解放されます！`, 'warning');
+                }
+
+                btn.innerHTML = `
+                    <div class="flex items-center gap-3">
+                        <span class="text-3xl">${isUnlocked ? crop.emoji : '🔒'}</span>
+                        <div>
+                            <div class="font-bold text-gray-800 flex items-center gap-1.5">
+                                <span>${crop.name}</span>
+                                ${!isUnlocked ? `<span class="text-xs bg-gray-300 text-gray-700 px-1.5 py-0.5 rounded">Lv.${crop.unlockLv}</span>` : ''}
+                            </div>
+                            <div class="text-xs text-gray-500">
+                                ⏱️ ${crop.growTime}秒 | 売値: 🪙${crop.sellPrice}
+                            </div>
+                        </div>
+                    </div>
+                    <span class="font-extrabold text-amber-800 bg-amber-100 px-2.5 py-1 rounded-xl border border-amber-300 text-sm">
+                        🪙 ${crop.cost}
+                    </span>
+                `;
+                seedList.appendChild(btn);
+            });
+
+            // ジョウロの選択状態更新
+            const waterBtn = document.getElementById('tool-water');
+            if (selectedAction.type === 'tool' && selectedAction.id === 'water') {
+                waterBtn.classList.add('seed-selected', 'border-blue-500');
+            } else {
+                waterBtn.classList.remove('seed-selected', 'border-blue-500');
+            }
+        }
+
+        // ジョウロ選択イベント
+        document.getElementById('tool-water').addEventListener('click', () => {
+            selectAction('tool', 'water');
+        });
+
+        // アクション（種または道具）の選択
+        function selectAction(type, id) {
+            selectedAction = { type, id };
+            renderSeedShop();
+        }
+
+        // 畑グリッドの描画
+        function renderFarmGrid() {
+            farmGrid.innerHTML = '';
+            const now = Date.now();
+
+            gameState.plots.forEach((plot, index) => {
+                const plotDiv = document.createElement('div');
+                plotDiv.className = 'farm-plot rounded-2xl flex flex-col items-center justify-center relative cursor-pointer p-2 select-none';
+                plotDiv.onclick = () => handlePlotClick(index);
+
+                if (!plot) {
+                    // 空き地
+                    plotDiv.innerHTML = `
+                        <span class="text-amber-900 text-opacity-40 text-2xl font-bold">+</span>
+                    `;
+                } else {
+                    const crop = CROPS[plot.cropId];
+                    const elapsedSeconds = (now - plot.plantedAt) / 1000;
+                    const progress = Math.min(1, elapsedSeconds / crop.growTime);
+                    const isReady = progress >= 1;
+
+                    if (isReady) {
+                        // 収穫可能
+                        plotDiv.innerHTML = `
+                            <div class="text-4xl sm:text-5xl crop-ready mb-1">${crop.emoji}</div>
+                            <span class="bg-yellow-400 text-yellow-950 text-[10px] sm:text-xs font-extrabold px-2 py-0.5 rounded-full shadow">
+                                収穫OK!
+                            </span>
+                        `;
+                    } else {
+                        // 成長中
+                        const remaining = Math.ceil(crop.growTime - elapsedSeconds);
+                        const stageEmoji = progress < 0.5 ? '🌱' : crop.seedEmoji;
+                        plotDiv.innerHTML = `
+                            <div class="text-3xl sm:text-4xl mb-1 transition-transform" style="transform: scale(${0.7 + progress * 0.4})">${stageEmoji}</div>
+                            <div class="w-4/5 bg-black bg-opacity-40 rounded-full h-2 overflow-hidden mb-1">
+                                <div class="bg-green-400 h-full transition-all duration-300" style="width: ${progress * 100}%"></div>
+                            </div>
+                            <span class="text-white text-[10px] sm:text-xs font-bold drop-shadow">あと${remaining}秒</span>
+                        `;
+                    }
+                }
+
+                farmGrid.appendChild(plotDiv);
+            });
+        }
+
+        // 畑の区画をクリックした時の処理
+        async function handlePlotClick(index) {
+            const plot = gameState.plots[index];
+            const now = Date.now();
+
+            // 1. 空き地の場合 -> 種をまく
+            if (!plot) {
+                if (selectedAction.type !== 'seed') {
+                    showToast('先に種ショップから種を選んでね！', 'warning');
+                    return;
+                }
+
+                const crop = CROPS[selectedAction.id];
+                if (gameState.coins < crop.cost) {
+                    showToast('コインが足りません！', 'error');
+                    return;
+                }
+
+                // コイン消費＆植え付け
+                gameState.coins -= crop.cost;
+                gameState.plots[index] = {
+                    cropId: crop.id,
+                    plantedAt: now
+                };
+
+                updateHeaderUI();
+                renderFarmGrid();
+                await saveGameData();
+                return;
+            }
+
+            // 2. 作物が植わっている場合
+            const crop = CROPS[plot.cropId];
+            const elapsedSeconds = (now - plot.plantedAt) / 1000;
+            const isReady = elapsedSeconds >= crop.growTime;
+
+            // 2a. 収穫可能な場合 -> 収穫する
+            if (isReady) {
+                gameState.coins += crop.sellPrice;
+                gameState.exp += crop.exp;
+                gameState.plots[index] = null;
+
+                showToast(`${crop.emoji} ${crop.name}を収穫！ +🪙${crop.sellPrice}`, 'success');
+
+                // レベルアップ判定
+                const nextExp = getNextLevelExp(gameState.level);
+                if (gameState.exp >= nextExp) {
+                    gameState.level += 1;
+                    gameState.exp -= nextExp;
+                    showToast(`🎉 レベルアップ！ Lv.${gameState.level} になりました！`, 'success');
+                    renderSeedShop(); // 新しい種の解放チェック
+                }
+
+                updateHeaderUI();
+                renderFarmGrid();
+                await saveGameData();
+                return;
+            }
+
+            // 2b. 成長中の場合 -> 魔法のジョウロが選択されていれば時間短縮
+            if (selectedAction.type === 'tool' && selectedAction.id === 'water') {
+                if (gameState.coins < 15) {
+                    showToast('ジョウロを使うコイン(15)が足りません！', 'error');
+                    return;
+                }
+
+                gameState.coins -= 15;
+                // 植えた時間を5秒過去にする（＝5秒成長を進める）
+                gameState.plots[index].plantedAt -= 5000;
+                showToast('💧 お水をあげて成長が5秒早まった！', 'info');
+
+                updateHeaderUI();
+                renderFarmGrid();
+                await saveGameData();
+            } else {
+                const remaining = Math.ceil(crop.growTime - elapsedSeconds);
+                showToast(`まだ成長中です（あと${remaining}秒）`, 'info');
+            }
+        }
+
+        // 1秒ごとに畑の成長表示を更新するループ
+        function startGameLoop() {
+            if (gameLoopInterval) clearInterval(gameLoopInterval);
+            gameLoopInterval = setInterval(() => {
+                renderFarmGrid();
+            }, 1000);
+        }
+    </script>
+</body>
+</html>
+```
+
+### GitHub Pagesで公開するための手順
+
+1. **GitHubにアップロード**:
+   上記のコードを `index.html` という名前で保存し、GitHubの新しいリポジトリにプッシュ（アップロード）します。
+2. **GitHub Pagesの有効化**:
+   GitHubリポジトリの **Settings** > **Pages** に移動し、Branchを `main`（または `master`）に設定して **Save** をクリックします。数分後に `https://<あなたのユーザー名>.github.io/<リポジトリ名>/` のURLが発行されます。
+3. **Firebaseの承認済みドメイン設定（重要）**:
+   Googleログインを機能させるため、Firebaseコンソールを開き、**Authentication** > **設定（Settings）** > **承認済みドメイン（Authorized domains）** に、発行されたGitHub Pagesのドメイン（`<あなたのユーザー名>.github.io`）を追加してください。
+4. **Firestoreのセキュリティルール設定**:
+   Firebaseコンソールの **Firestore Database** > **ルール** で、ログインしたユーザーが自分のデータを読み書きできるように設定してください（テスト中は読み書き許可、本番用には認証ユーザーのみ許可するルールを推奨します）。
